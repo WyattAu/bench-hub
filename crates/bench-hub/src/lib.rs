@@ -1,0 +1,30 @@
+//! bench-hub: benchmark result store and regression comparator for the
+//! estate.
+//!
+//! Measurements from criterion and iai-callgrind are ingested into
+//! estate.data-enveloped records (one file per repo and commit), then two
+//! records are compared per benchmark against an explicit noise floor.
+//!
+//! # Record layout
+//!
+//! `<results-dir>/<repo with '/' replaced by '__'>/<commit>.json`, envelope
+//! `kind` `bench-hub.result`, payload [`ResultRecord`].
+//!
+//! # Noise floors
+//!
+//! Criterion measures wall clock (default floor 2%), iai-callgrind counts
+//! instructions under Valgrind (default floor 0.5%); see
+//! [`Source::noise_floor_pct`] for the rationale.
+
+pub mod compare;
+pub mod envelope;
+pub mod error;
+pub mod ingest;
+pub mod model;
+pub mod time;
+
+#[cfg(test)]
+mod test_support;
+
+pub use error::{Error, Result};
+pub use model::{BenchResult, ResultRecord, Source};
