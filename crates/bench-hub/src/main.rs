@@ -64,6 +64,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Convert raw iai-callgrind summary output into 'bench metric value' lines.
+    IaiSummary {
+        /// Raw iai-callgrind output file(s), as captured from `cargo bench`.
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -109,6 +115,7 @@ fn run(cli: Cli) -> Result<u8> {
             },
             json,
         ),
+        Command::IaiSummary { files } => iai_summary_command(&files),
     }
 }
 
@@ -173,4 +180,13 @@ fn compare_command(base: &Path, head: &Path, floors: Floors, json: bool) -> Resu
         print!("{}", report.render());
     }
     Ok(u8::from(report.regressions > 0))
+}
+
+fn iai_summary_command(files: &[PathBuf]) -> Result<u8> {
+    for file in files {
+        for line in ingest::iai_summary_file(file)? {
+            println!("{line}");
+        }
+    }
+    Ok(0)
 }

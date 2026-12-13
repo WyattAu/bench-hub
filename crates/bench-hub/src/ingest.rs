@@ -8,7 +8,9 @@
 //! iai-callgrind: accepts a simple JSON form (a record
 //! `{"bench":...,"metric":...,"value":...}`, an array of such records, or a
 //! nested `{bench: {metric: value}}` map) or a text form with one
-//! `bench metric value` triplet per line (`#` starts a comment).
+//! `bench metric value` triplet per line (`#` starts a comment). Raw
+//! iai-callgrind summary output is converted to the text form by
+//! [`iai_summary_lines`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -294,9 +296,58 @@ fn parse_iai_text(text: &str, values: &mut BTreeMap<(String, String), f64>) -> R
     Ok(())
 }
 
+/// Convert iai-callgrind's vertical summary output into `bench metric value`
+/// lines (the text grammar [`iai_results`] accepts).
+///
+/// The summary prints a bench name on its own line at column 0, followed by
+/// indented `Metric: value|baseline` rows. `cargo bench` interleaves compiler
+/// and runner chatter around the summary; only indented rows that start with
+/// a letter and carry an integer counter produce a measurement, so the
+/// chatter is ignored. The first (current) counter wins when a baseline is
+/// shown after `|`, and thousands separators are dropped.
+#[must_use]
+pub fn iai_summary_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut bench = "";
+    for line in text.lines() {
+        // A non-empty, non-indented line starts a new bench section.
+        match line.chars().next() {
+            Some(c) if !c.is_whitespace() => {
+                bench = line;
+                continue;
+            }
+            _ => {}
+        }
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let Some((metric, rest)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let value = rest
+            .trim_start()
+            .split('|')
+            .next()
+            .unwrap_or_default()
+            .replace(',', "");
+        if bench.is_empty() || value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        lines.push(format!("{bench} {metric} {value}"));
+    }
+    lines
+}
+
+/// Read a raw iai-callgrind summary capture from `path` and convert it with
+/// [`iai_summary_lines`].
+pub fn iai_summary_file(path: &Path) -> Result<Vec<String>> {
+    Ok(iai_summary_lines(&fs::read_to_string(path)?))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{criterion_results, iai_results};
+    use super::{criterion_results, iai_results, iai_summary_lines};
     use crate::model::Source;
     use crate::test_support::TempDir;
 
@@ -406,5 +457,64 @@ mod tests {
         let dir = TempDir::new("iai-bad");
         let file = dir.write("iai.txt", "b Instructions\n");
         assert!(iai_results(&file, "demo", "c1").is_err());
+    }
+
+    /// Verbatim tail of a local iai-callgrind 0.16.1 run (ds-arena,
+    /// `cargo bench`, captured through `tee` exactly as CI does).
+    const IAI_SUMMARY_CAPTURE: &str = "\
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running benches/iai.rs (/home/wyatt/.cache/cargo-target-n5/release/build/ds-arena/c9b5344210079678/out/iai-c9b5344210079678)
+iai::bench_arena::bench_alloc_64b_reset_cycle
+  Instructions:                       29946|N/A                  (*********)
+  L1 Hits:                            46877|N/A                  (*********)
+  LL Hits:                                5|N/A                  (*********)
+  RAM Hits:                             159|N/A                  (*********)
+  Total read+write:                   47041|N/A                  (*********)
+  Estimated Cycles:                   52467|N/A                  (*********)
+
+Iai-Callgrind result: Ok. 1 without regressions; 0 regressed; 1 benchmarks finished in 2.22563s
+";
+
+    #[test]
+    fn iai_summary_is_transformed() {
+        assert_eq!(
+            iai_summary_lines(IAI_SUMMARY_CAPTURE),
+            [
+                "iai::bench_arena::bench_alloc_64b_reset_cycle Instructions 29946",
+                "iai::bench_arena::bench_alloc_64b_reset_cycle L1 Hits 46877",
+                "iai::bench_arena::bench_alloc_64b_reset_cycle LL Hits 5",
+                "iai::bench_arena::bench_alloc_64b_reset_cycle RAM Hits 159",
+                "iai::bench_arena::bench_alloc_64b_reset_cycle Total read+write 47041",
+                "iai::bench_arena::bench_alloc_64b_reset_cycle Estimated Cycles 52467",
+            ]
+        );
+    }
+
+    #[test]
+    fn iai_summary_round_trips_through_ingest() {
+        let dir = TempDir::new("iai-summary");
+        let text = format!("{}\n", iai_summary_lines(IAI_SUMMARY_CAPTURE).join("\n"));
+        let file = dir.write("iai-lines.txt", &text);
+        let results = iai_results(&file, "demo", "c1").unwrap();
+        assert_eq!(results.len(), 6);
+        let instructions = results.iter().find(|r| r.metric == "Instructions").unwrap();
+        assert!((instructions.value - 29946.0).abs() < f64::EPSILON);
+        assert_eq!(instructions.unit, "instructions");
+    }
+
+    #[test]
+    fn iai_summary_without_measurements_is_empty() {
+        let noise = "   Compiling foo v0.1.0\n    Finished `bench` profile in 1s\n";
+        assert_eq!(iai_summary_lines(noise), Vec::<String>::new());
+    }
+
+    #[test]
+    fn iai_summary_keeps_current_counter_and_drops_commas() {
+        let text = "bench_a\n  Instructions: 1,234|1,200\n  L1 Hits: 7|N/A\n";
+        assert_eq!(
+            iai_summary_lines(text),
+            ["bench_a Instructions 1234", "bench_a L1 Hits 7"]
+        );
     }
 }

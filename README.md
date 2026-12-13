@@ -51,6 +51,20 @@ mean per-iteration time `sum(times) / sum(iters)` is used instead.
   `bench metric... value` (first token bench, last token value, the middle
   tokens joined with spaces are the metric, so `L1 Hits` works)
 
+Raw iai-callgrind summary output (the vertical bench header followed by
+indented `Metric: value|baseline` rows that `cargo bench` prints) is
+converted to the text form first:
+
+```bash
+bench-hub iai-summary bench-iai.txt > iai-lines.txt
+bench-hub ingest --repo WyattAu/foo --commit abc123 --iai iai-lines.txt \
+  --results-dir results
+```
+
+`iai-summary` accepts one or more captured files, ignores cargo/runner
+chatter, keeps the current counter (the value before `|`) and drops
+thousands separators.
+
 Units: `instructions` for `Instructions`, `count` otherwise.
 
 ### Compare
