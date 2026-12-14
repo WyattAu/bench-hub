@@ -130,6 +130,14 @@ Loaders validate `fmt`, reject newer `ver` values, and reject a file whose
 `kind` is not the expected one. Writes are atomic (temporary file in the
 target directory, fsync, rename).
 
+## Docs
+
+- [Hosted store design](docs/store-design.md): record layout, retention,
+  query surface, VictoriaMetrics naming, ingestion path, open decisions.
+- [Grafana dashboard specs](docs/grafana-dashboards.md): panel specs with
+  exact metric queries, plus an example dashboard JSON in
+  `dashboards/bench-hub-overview.json`.
+
 ## Gates
 
 ```bash
