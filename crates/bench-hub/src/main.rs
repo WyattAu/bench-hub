@@ -62,6 +62,10 @@ enum Command {
         /// iai counter noise floor in percent.
         #[arg(long, default_value_t = 0.5)]
         floor_iai: f64,
+        /// JSON file with per-bench measured noise floors, overriding the
+        /// per-source defaults above for the benches it names.
+        #[arg(long)]
+        floor_file: Option<PathBuf>,
         /// Print rows as JSON instead of a table.
         #[arg(long)]
         json: bool,
@@ -229,6 +233,7 @@ fn run(cli: Cli) -> Result<u8> {
             head,
             floor_criterion,
             floor_iai,
+            floor_file,
             json,
         } => compare_command(
             &base,
@@ -236,7 +241,9 @@ fn run(cli: Cli) -> Result<u8> {
             Floors {
                 criterion: floor_criterion,
                 iai: floor_iai,
+                ..Floors::default()
             },
+            floor_file.as_deref(),
             json,
         ),
         Command::IaiSummary { files } => iai_summary_command(&files),
@@ -354,10 +361,22 @@ fn ingest_command(
     Ok(0)
 }
 
-fn compare_command(base: &Path, head: &Path, floors: Floors, json: bool) -> Result<u8> {
+fn compare_command(
+    base: &Path,
+    head: &Path,
+    mut floors: Floors,
+    floor_file: Option<&Path>,
+    json: bool,
+) -> Result<u8> {
     let base = Envelope::<ResultRecord>::read(base, RESULT_KIND)?.data;
     let head = Envelope::<ResultRecord>::read(head, RESULT_KIND)?.data;
-    let report = compare::compare(&base, &head, floors)?;
+    if let Some(path) = floor_file {
+        floors.measured = compare::FloorFile::load(path)?;
+    }
+    let report = compare::compare(&base, &head, &floors)?;
+    for warning in &report.floor_warnings {
+        eprintln!("bench-hub: warning: {warning}");
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&report.rows)?);
     } else {

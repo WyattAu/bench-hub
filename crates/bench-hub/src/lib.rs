@@ -21,7 +21,8 @@
 //!
 //! Criterion measures wall clock (default floor 2%), iai-callgrind counts
 //! instructions under Valgrind (default floor 0.5%); see
-//! [`Source::noise_floor_pct`] for the rationale.
+//! [`Source::noise_floor_pct`] for the rationale. [`compare::FloorFile`]
+//! overrides them per bench with floors measured by percentile-kit.
 //!
 //! # Load generation
 //!

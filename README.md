@@ -79,10 +79,39 @@ error, `0` otherwise. Options:
 
 - `--floor-criterion <PCT>` (default `2.0`)
 - `--floor-iai <PCT>` (default `0.5`)
+- `--floor-file <PATH>` per-bench measured noise floors (see
+  [Noise floors](#noise-floors)); entries override the two defaults above
 - `--json` prints the rows as JSON instead of a table
 
 Rows present on only one side are reported as `NEW` / `REMOVED` and never
 count as regressions. Both records must belong to the same repo.
+
+A floor file is a JSON object mapping a bench id to a floor percent, or a
+repo to such an object:
+
+```json
+{
+  "WyattAu/bench-hub": {
+    "parse/small": 3.1,
+    "parse/large": 2.4
+  },
+  "render/page": 1.8
+}
+```
+
+Floors are produced out of band by percentile-kit's
+`measured_noise_floor` estimator (percentile-kit PR #13) from repeated
+samples of one bench, never guessed here. A future
+`percentile-kit noise-floor` CLI, or a small script calling
+`noise_floor_from_criterion`, writes the file:
+
+```bash
+percentile-kit noise-floor target/criterion/*/new/sample.json > floors.json
+```
+
+Malformed JSON is a hard error naming the path, a negative floor is
+rejected, and an entry for a bench that was not compared warns on stderr.
+Benches without an entry keep the flat defaults.
 
 ### Profile artifacts
 
@@ -163,6 +192,11 @@ and event counts), so a regression is a positive delta above the floor.
   deterministic for identical code, but compiler codegen and code layout
   changes shift counts without an algorithmic change. 0.5% absorbs that
   drift while catching a real algorithmic regression.
+
+Those are defaults for a quiet machine. When the runner's actual spread is
+known, `compare --floor-file` replaces them per bench with measured
+floors (format and generation command under
+[Compare](#compare)); every other bench keeps the defaults.
 
 ## Record format
 
