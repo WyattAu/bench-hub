@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use bench_hub::compare::{self, Floors};
 use bench_hub::envelope::Envelope;
 use bench_hub::ingest;
+use bench_hub::load::{self, LoadModel};
 use bench_hub::model::{RESULT_KIND, ResultRecord};
 use bench_hub::profile::{self, ProfileMeta};
 use bench_hub::time;
@@ -76,6 +77,11 @@ enum Command {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    /// Generate a deterministic load plan or analyze recorded responses.
+    Load {
+        #[command(subcommand)]
+        command: LoadCommand,
+    },
 }
 
 #[derive(Subcommand)]
@@ -134,6 +140,60 @@ enum ProfileCommand {
         #[arg(long, default_value = ".")]
         results_dir: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+enum LoadCommand {
+    /// Generate a deterministic demand schedule.
+    Plan {
+        /// Target mean request rate in requests per second.
+        #[arg(long)]
+        rate: f64,
+        /// Schedule duration in seconds.
+        #[arg(long)]
+        duration: f64,
+        /// Arrival model.
+        #[arg(long, value_enum)]
+        model: ModelArg,
+        /// PRNG seed; the same seed and inputs reproduce the schedule.
+        #[arg(long)]
+        seed: u64,
+        /// Write the estate.data plan envelope here.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// RFC 3339 timestamp for the envelope (default: now).
+        #[arg(long)]
+        updated_at: Option<String>,
+    },
+    /// Analyze recorded responses against a plan.
+    Analyze {
+        /// Plan envelope written by `load plan`.
+        #[arg(long)]
+        plan: PathBuf,
+        /// Response record file (JSON list of {`sent_ns`, `done_ns`}).
+        #[arg(long)]
+        responses: PathBuf,
+        /// Write the estate.data analysis envelope here.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ModelArg {
+    Poisson,
+    Uniform,
+    Hawkes,
+}
+
+impl From<ModelArg> for LoadModel {
+    fn from(value: ModelArg) -> Self {
+        match value {
+            ModelArg::Poisson => Self::Poisson,
+            ModelArg::Uniform => Self::Uniform,
+            ModelArg::Hawkes => Self::Hawkes,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -217,6 +277,28 @@ fn run(cli: Cli) -> Result<u8> {
                 out,
                 results_dir,
             } => profile_get_command(&sha, out.as_deref(), &results_dir),
+        },
+        Command::Load { command } => match command {
+            LoadCommand::Plan {
+                rate,
+                duration,
+                model,
+                seed,
+                out,
+                updated_at,
+            } => load_plan_command(
+                rate,
+                duration,
+                model.into(),
+                seed,
+                out.as_deref(),
+                updated_at,
+            ),
+            LoadCommand::Analyze {
+                plan,
+                responses,
+                out,
+            } => load_analyze_command(&plan, &responses, out.as_deref()),
         },
     }
 }
@@ -333,6 +415,43 @@ fn profile_get_command(sha: &str, out: Option<&Path>, results_dir: &Path) -> Res
     } else {
         use std::io::Write as _;
         std::io::stdout().lock().write_all(&bytes)?;
+    }
+    Ok(0)
+}
+
+fn load_plan_command(
+    rate: f64,
+    duration: f64,
+    model: LoadModel,
+    seed: u64,
+    out: Option<&Path>,
+    updated_at: Option<String>,
+) -> Result<u8> {
+    let plan = load::generate_plan(model, rate, duration, seed)?;
+    println!("model:    {}", plan.model.as_str());
+    println!("rate:     {:.3} req/s", plan.rate_per_s);
+    println!("duration: {:.3} s", plan.duration_s);
+    println!("seed:     {}", plan.seed);
+    println!("sends:    {}", plan.sends_ns.len());
+    if let (Some(first), Some(last)) = (plan.sends_ns.first(), plan.sends_ns.last()) {
+        println!("window:   {first} ns .. {last} ns");
+    }
+    if let Some(path) = out {
+        let updated_at = updated_at.unwrap_or_else(time::now_rfc3339);
+        load::write_plan(path, &plan, &updated_at)?;
+        println!("wrote plan envelope to {}", path.display());
+    }
+    Ok(0)
+}
+
+fn load_analyze_command(plan_path: &Path, responses_path: &Path, out: Option<&Path>) -> Result<u8> {
+    let plan = load::read_plan(plan_path)?;
+    let responses = load::read_responses(responses_path)?;
+    let analysis = load::analyze(&plan, &responses)?;
+    print!("{}", load::render(&analysis));
+    if let Some(path) = out {
+        load::write_analysis(path, &analysis, &time::now_rfc3339())?;
+        eprintln!("wrote analysis envelope to {}", path.display());
     }
     Ok(0)
 }

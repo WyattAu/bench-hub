@@ -21,6 +21,8 @@ pub enum Error {
     Compare(String),
     /// Profile artifact metadata was invalid or a stored blob was corrupt.
     Profile(String),
+    /// A load plan or response record was invalid.
+    Load(String),
 }
 
 impl fmt::Display for Error {
@@ -32,6 +34,7 @@ impl fmt::Display for Error {
             Self::Ingest(msg) => write!(f, "ingest: {msg}"),
             Self::Compare(msg) => write!(f, "compare: {msg}"),
             Self::Profile(msg) => write!(f, "profile: {msg}"),
+            Self::Load(msg) => write!(f, "load: {msg}"),
         }
     }
 }
@@ -41,7 +44,11 @@ impl std::error::Error for Error {
         match self {
             Self::Io(e) => Some(e),
             Self::Json(e) => Some(e),
-            Self::Envelope(_) | Self::Ingest(_) | Self::Compare(_) | Self::Profile(_) => None,
+            Self::Envelope(_)
+            | Self::Ingest(_)
+            | Self::Compare(_)
+            | Self::Profile(_)
+            | Self::Load(_) => None,
         }
     }
 }

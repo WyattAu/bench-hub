@@ -113,6 +113,43 @@ whose content no longer matches its hash is a loud error on both `store`
 and `get`. Metadata JSON is written with sorted keys so equal input
 produces equal bytes. `--results-dir` defaults to the current directory.
 
+### Load generation (deterministic half)
+
+`load` plans demand schedules and analyzes recorded responses. It never
+opens a socket or spawns a thread: executing load is time-gated
+infrastructure, while this half is pure logic.
+
+```bash
+bench-hub load plan --rate 100 --duration 30 --model poisson --seed 7 \
+  --out plan.json
+bench-hub load analyze --plan plan.json --responses responses.json \
+  --out analysis.json
+```
+
+`--model` is `poisson` (exponential inter-arrivals), `uniform` (exact
+`1/rate` spacing) or `hawkes` (self-exciting arrivals; branching ratio
+0.5 and decay 10/s are recorded in the plan). The plan envelope is
+`kind: bench-hub.load-plan` with the intended send timestamps in
+nanoseconds; the same seed and inputs produce identical bytes (pass
+`--updated-at` to pin the envelope timestamp).
+
+The response file is a JSON list of `{"sent_ns": ..., "done_ns": ...}`
+objects, or an estate.data envelope of `kind: bench-hub.load-responses`.
+`load analyze` prints Markdown tables and optionally writes a
+`kind: bench-hub.load-analysis` envelope with:
+
+- achieved versus offered rate and the fraction of planned sends issued
+- in-flight concurrency per window (mean, peak)
+- a per-window Little's law check `L = lambda W`, flagging violations
+- a coordinated-omission corrected latency estimate: every scheduled
+  send inside a response's `(sent, done)` window that was never issued
+  adds `done - scheduled` to that response
+
+The record carries only send and completion times, so queue wait and
+service time cannot be separated; `W` is end-to-end latency. Little's
+law windows with few completions can show boundary artifacts, which the
+table reports as violations rather than hiding.
+
 ## Noise floors
 
 Higher is worse for every metric stored here (wall time in ns, instruction

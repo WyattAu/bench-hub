@@ -22,11 +22,18 @@
 //! Criterion measures wall clock (default floor 2%), iai-callgrind counts
 //! instructions under Valgrind (default floor 0.5%); see
 //! [`Source::noise_floor_pct`] for the rationale.
+//!
+//! # Load generation
+//!
+//! Deterministic demand schedules (`kind` `bench-hub.load-plan`) and
+//! response analysis (`kind` `bench-hub.load-analysis`) live in [`load`];
+//! executing load is time-gated infrastructure outside this crate.
 
 pub mod compare;
 pub mod envelope;
 pub mod error;
 pub mod ingest;
+pub mod load;
 pub mod model;
 pub mod profile;
 pub mod time;
