@@ -19,6 +19,8 @@ pub enum Error {
     Ingest(String),
     /// Two records could not be compared.
     Compare(String),
+    /// Profile artifact metadata was invalid or a stored blob was corrupt.
+    Profile(String),
 }
 
 impl fmt::Display for Error {
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Self::Envelope(msg) => write!(f, "envelope: {msg}"),
             Self::Ingest(msg) => write!(f, "ingest: {msg}"),
             Self::Compare(msg) => write!(f, "compare: {msg}"),
+            Self::Profile(msg) => write!(f, "profile: {msg}"),
         }
     }
 }
@@ -38,7 +41,7 @@ impl std::error::Error for Error {
         match self {
             Self::Io(e) => Some(e),
             Self::Json(e) => Some(e),
-            Self::Envelope(_) | Self::Ingest(_) | Self::Compare(_) => None,
+            Self::Envelope(_) | Self::Ingest(_) | Self::Compare(_) | Self::Profile(_) => None,
         }
     }
 }

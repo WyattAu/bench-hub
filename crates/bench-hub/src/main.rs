@@ -9,6 +9,7 @@ use bench_hub::compare::{self, Floors};
 use bench_hub::envelope::Envelope;
 use bench_hub::ingest;
 use bench_hub::model::{RESULT_KIND, ResultRecord};
+use bench_hub::profile::{self, ProfileMeta};
 use bench_hub::time;
 use bench_hub::{Error, Result};
 
@@ -70,6 +71,69 @@ enum Command {
         #[arg(value_name = "FILE", required = true)]
         files: Vec<PathBuf>,
     },
+    /// Store, list and retrieve profile artifacts by content hash.
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileCommand {
+    /// Store a profile artifact content-addressed with estate.data metadata.
+    Store {
+        /// Profile artifact file (samply, perf or iai output).
+        #[arg(long)]
+        file: PathBuf,
+        /// Repository the profile belongs to.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Profiling tool that produced the artifact.
+        #[arg(long, value_parser = ["samply", "perf", "iai"])]
+        tool: Option<String>,
+        /// Tool version string.
+        #[arg(long)]
+        version: Option<String>,
+        /// Command line that produced the artifact.
+        #[arg(long)]
+        command: Option<String>,
+        /// Commit the profile was taken at.
+        #[arg(long)]
+        commit: Option<String>,
+        /// SHA-256 of the profiled binary.
+        #[arg(long)]
+        binary_hash: Option<String>,
+        /// Workload description.
+        #[arg(long)]
+        workload: Option<String>,
+        /// Directory results are written under.
+        #[arg(long, default_value = ".")]
+        results_dir: PathBuf,
+    },
+    /// List stored profile metadata for a repo and commit.
+    List {
+        /// Repository name.
+        #[arg(long)]
+        repo: String,
+        /// Commit the profiles were taken at.
+        #[arg(long)]
+        commit: String,
+        /// Directory results are read from.
+        #[arg(long, default_value = ".")]
+        results_dir: PathBuf,
+    },
+    /// Write a stored profile blob to stdout or a file.
+    Get {
+        /// Content hash (SHA-256) of the blob.
+        #[arg(long)]
+        sha: String,
+        /// Write the blob to this path instead of stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Directory results are read from.
+        #[arg(long, default_value = ".")]
+        results_dir: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -116,6 +180,44 @@ fn run(cli: Cli) -> Result<u8> {
             json,
         ),
         Command::IaiSummary { files } => iai_summary_command(&files),
+        Command::Profile { command } => match command {
+            ProfileCommand::Store {
+                file,
+                repo,
+                tool,
+                version,
+                command,
+                commit,
+                binary_hash,
+                workload,
+                results_dir,
+            } => {
+                let meta = ProfileMeta {
+                    tool: tool.unwrap_or_default(),
+                    version,
+                    command,
+                    commit: commit.unwrap_or_default(),
+                    binary_hash: binary_hash.unwrap_or_default(),
+                    workload: workload.unwrap_or_default(),
+                };
+                profile_store_command(
+                    &file,
+                    repo.as_deref().unwrap_or_default(),
+                    &meta,
+                    &results_dir,
+                )
+            }
+            ProfileCommand::List {
+                repo,
+                commit,
+                results_dir,
+            } => profile_list_command(&repo, &commit, &results_dir),
+            ProfileCommand::Get {
+                sha,
+                out,
+                results_dir,
+            } => profile_get_command(&sha, out.as_deref(), &results_dir),
+        },
     }
 }
 
@@ -187,6 +289,50 @@ fn iai_summary_command(files: &[PathBuf]) -> Result<u8> {
         for line in ingest::iai_summary_file(file)? {
             println!("{line}");
         }
+    }
+    Ok(0)
+}
+
+fn profile_store_command(
+    file: &Path,
+    repo: &str,
+    meta: &ProfileMeta,
+    results_dir: &Path,
+) -> Result<u8> {
+    let artifact = std::fs::read(file)?;
+    let outcome = profile::store_profile(results_dir, repo, meta, &artifact)?;
+    println!(
+        "{} profile {} ({} bytes)",
+        if outcome.blob_stored {
+            "stored"
+        } else {
+            "already stored"
+        },
+        outcome.sha256,
+        artifact.len()
+    );
+    println!("blob:     {}", outcome.blob_path.display());
+    println!("metadata: {}", outcome.metadata_path.display());
+    Ok(0)
+}
+
+fn profile_list_command(repo: &str, commit: &str, results_dir: &Path) -> Result<u8> {
+    let records = profile::list_profiles(results_dir, repo, commit)?;
+    print!("{}", profile::render_table(&records));
+    Ok(0)
+}
+
+fn profile_get_command(sha: &str, out: Option<&Path>, results_dir: &Path) -> Result<u8> {
+    let bytes = profile::get_profile(results_dir, sha)?;
+    if let Some(path) = out {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, &bytes)?;
+        eprintln!("wrote {} bytes to {}", bytes.len(), path.display());
+    } else {
+        use std::io::Write as _;
+        std::io::stdout().lock().write_all(&bytes)?;
     }
     Ok(0)
 }

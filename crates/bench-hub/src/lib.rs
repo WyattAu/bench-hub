@@ -10,6 +10,13 @@
 //! `<results-dir>/<repo with '/' replaced by '__'>/<commit>.json`, envelope
 //! `kind` `bench-hub.result`, payload [`ResultRecord`].
 //!
+//! # Profile artifacts
+//!
+//! Raw profiler output is stored content-addressed under
+//! `<results-dir>/profiles/blobs/<sha256>` with an estate.data metadata
+//! record (`kind` `bench-hub.profile`) at
+//! `<results-dir>/profiles/<repo>/<commit>/<sha256>.json`; see [`profile`].
+//!
 //! # Noise floors
 //!
 //! Criterion measures wall clock (default floor 2%), iai-callgrind counts
@@ -21,6 +28,7 @@ pub mod envelope;
 pub mod error;
 pub mod ingest;
 pub mod model;
+pub mod profile;
 pub mod time;
 
 #[cfg(test)]

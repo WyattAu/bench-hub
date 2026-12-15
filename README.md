@@ -84,6 +84,35 @@ error, `0` otherwise. Options:
 Rows present on only one side are reported as `NEW` / `REMOVED` and never
 count as regressions. Both records must belong to the same repo.
 
+### Profile artifacts
+
+Raw profiler output is stored content-addressed, with an estate.data
+metadata record per artifact:
+
+```bash
+bench-hub profile store --file profile.json.gz --repo WyattAu/foo \
+  --tool samply --version 0.13.1 --command 'samply record -- ./demo' \
+  --commit abc123 --binary-hash <sha256> --workload 'parse 10k events' \
+  --results-dir results
+bench-hub profile list --repo WyattAu/foo --commit abc123 --results-dir results
+bench-hub profile get --sha <sha256> --results-dir results > profile.json.gz
+```
+
+Layout:
+
+```
+<results-dir>/profiles/blobs/<sha256>              raw artifact, exact bytes
+<results-dir>/profiles/<repo>/<commit>/<sha256>.json  metadata envelope
+```
+
+`--repo`, `--tool` (`samply`, `perf` or `iai`), `--commit`, `--binary-hash`
+and `--workload` are required; every missing one is named in the error.
+`--version` and `--command` are recorded when given. Storing the same bytes
+twice is a no-op for the blob (the metadata record is rewritten); a blob
+whose content no longer matches its hash is a loud error on both `store`
+and `get`. Metadata JSON is written with sorted keys so equal input
+produces equal bytes. `--results-dir` defaults to the current directory.
+
 ## Noise floors
 
 Higher is worse for every metric stored here (wall time in ns, instruction

@@ -51,24 +51,41 @@ impl<T: Serialize> Envelope<T> {
 
     /// Serialize and write atomically (tmp file + rename) to `path`.
     pub fn write_atomic(&self, path: &Path) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(self)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-        let written = (|| -> Result<()> {
-            let mut file = fs::File::create(&tmp)?;
-            file.write_all(&bytes)?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-            fs::rename(&tmp, path)?;
-            Ok(())
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        written
+        let mut bytes = serde_json::to_vec_pretty(self)?;
+        bytes.push(b'\n');
+        write_bytes_atomic(path, &bytes)
     }
+
+    /// Serialize with sorted object keys and write atomically to `path`.
+    ///
+    /// `serde_json` maps keep their keys sorted, so equal payloads produce
+    /// equal bytes. Use this when the stored file must be deterministic.
+    pub fn write_atomic_sorted(&self, path: &Path) -> Result<()> {
+        let value = serde_json::to_value(self)?;
+        let mut bytes = serde_json::to_vec_pretty(&value)?;
+        bytes.push(b'\n');
+        write_bytes_atomic(path, &bytes)
+    }
+}
+
+/// Write `bytes` verbatim and atomically (tmp file in the target directory,
+/// fsync, rename over the destination).
+pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let written = (|| -> Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 impl<T: DeserializeOwned> Envelope<T> {
