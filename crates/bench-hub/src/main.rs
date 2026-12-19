@@ -66,6 +66,16 @@ enum Command {
         /// per-source defaults above for the benches it names.
         #[arg(long)]
         floor_file: Option<PathBuf>,
+        /// Measure per-bench floors from criterion sample.json trees and
+        /// apply them (an explicit --floor-file entry still wins).
+        #[arg(long)]
+        measure_floors: bool,
+        /// Criterion output tree for the base record (with --measure-floors).
+        #[arg(long, requires = "measure_floors")]
+        base_criterion_dir: Option<PathBuf>,
+        /// Criterion output tree for the head record (with --measure-floors).
+        #[arg(long, requires = "measure_floors")]
+        head_criterion_dir: Option<PathBuf>,
         /// Print rows as JSON instead of a table.
         #[arg(long)]
         json: bool,
@@ -234,57 +244,30 @@ fn run(cli: Cli) -> Result<u8> {
             floor_criterion,
             floor_iai,
             floor_file,
+            measure_floors,
+            base_criterion_dir,
+            head_criterion_dir,
             json,
-        } => compare_command(
-            &base,
-            &head,
-            Floors {
-                criterion: floor_criterion,
-                iai: floor_iai,
-                ..Floors::default()
-            },
-            floor_file.as_deref(),
-            json,
-        ),
+        } => {
+            let measure = measure_floors.then_some(MeasureFloors {
+                base: base_criterion_dir,
+                head: head_criterion_dir,
+            });
+            compare_command(
+                &base,
+                &head,
+                Floors {
+                    criterion: floor_criterion,
+                    iai: floor_iai,
+                    ..Floors::default()
+                },
+                floor_file.as_deref(),
+                measure.as_ref(),
+                json,
+            )
+        }
         Command::IaiSummary { files } => iai_summary_command(&files),
-        Command::Profile { command } => match command {
-            ProfileCommand::Store {
-                file,
-                repo,
-                tool,
-                version,
-                command,
-                commit,
-                binary_hash,
-                workload,
-                results_dir,
-            } => {
-                let meta = ProfileMeta {
-                    tool: tool.unwrap_or_default(),
-                    version,
-                    command,
-                    commit: commit.unwrap_or_default(),
-                    binary_hash: binary_hash.unwrap_or_default(),
-                    workload: workload.unwrap_or_default(),
-                };
-                profile_store_command(
-                    &file,
-                    repo.as_deref().unwrap_or_default(),
-                    &meta,
-                    &results_dir,
-                )
-            }
-            ProfileCommand::List {
-                repo,
-                commit,
-                results_dir,
-            } => profile_list_command(&repo, &commit, &results_dir),
-            ProfileCommand::Get {
-                sha,
-                out,
-                results_dir,
-            } => profile_get_command(&sha, out.as_deref(), &results_dir),
-        },
+        Command::Profile { command } => profile_command(command),
         Command::Load { command } => match command {
             LoadCommand::Plan {
                 rate,
@@ -307,6 +290,47 @@ fn run(cli: Cli) -> Result<u8> {
                 out,
             } => load_analyze_command(&plan, &responses, out.as_deref()),
         },
+    }
+}
+
+fn profile_command(command: ProfileCommand) -> Result<u8> {
+    match command {
+        ProfileCommand::Store {
+            file,
+            repo,
+            tool,
+            version,
+            command,
+            commit,
+            binary_hash,
+            workload,
+            results_dir,
+        } => {
+            let meta = ProfileMeta {
+                tool: tool.unwrap_or_default(),
+                version,
+                command,
+                commit: commit.unwrap_or_default(),
+                binary_hash: binary_hash.unwrap_or_default(),
+                workload: workload.unwrap_or_default(),
+            };
+            profile_store_command(
+                &file,
+                repo.as_deref().unwrap_or_default(),
+                &meta,
+                &results_dir,
+            )
+        }
+        ProfileCommand::List {
+            repo,
+            commit,
+            results_dir,
+        } => profile_list_command(&repo, &commit, &results_dir),
+        ProfileCommand::Get {
+            sha,
+            out,
+            results_dir,
+        } => profile_get_command(&sha, out.as_deref(), &results_dir),
     }
 }
 
@@ -361,21 +385,42 @@ fn ingest_command(
     Ok(0)
 }
 
+/// Criterion trees to measure noise floors from, with `--measure-floors`.
+struct MeasureFloors {
+    base: Option<PathBuf>,
+    head: Option<PathBuf>,
+}
+
 fn compare_command(
     base: &Path,
     head: &Path,
     mut floors: Floors,
     floor_file: Option<&Path>,
+    measure: Option<&MeasureFloors>,
     json: bool,
 ) -> Result<u8> {
     let base = Envelope::<ResultRecord>::read(base, RESULT_KIND)?.data;
     let head = Envelope::<ResultRecord>::read(head, RESULT_KIND)?.data;
     if let Some(path) = floor_file {
-        floors.measured = compare::FloorFile::load(path)?;
+        floors.file = compare::FloorFile::load(path)?;
+    }
+    if let Some(measure) = &measure {
+        if measure.base.is_none() && measure.head.is_none() {
+            return Err(Error::Compare(
+                "--measure-floors needs --base-criterion-dir and/or --head-criterion-dir"
+                    .to_string(),
+            ));
+        }
+        floors.measured =
+            compare::measure_criterion_floors(measure.base.as_deref(), measure.head.as_deref())?;
     }
     let report = compare::compare(&base, &head, &floors)?;
     for warning in &report.floor_warnings {
         eprintln!("bench-hub: warning: {warning}");
+    }
+    // stderr keeps the floors table out of --json stdout.
+    if measure.is_some() {
+        eprint!("{}", report.render_floors());
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&report.rows)?);

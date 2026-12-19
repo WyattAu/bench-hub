@@ -81,10 +81,24 @@ error, `0` otherwise. Options:
 - `--floor-iai <PCT>` (default `0.5`)
 - `--floor-file <PATH>` per-bench measured noise floors (see
   [Noise floors](#noise-floors)); entries override the two defaults above
+- `--measure-floors` measure per-bench floors from criterion
+  `sample.json` trees and apply them; requires at least one of the next
+  two options
+- `--base-criterion-dir <DIR>` criterion output tree for the base record
+- `--head-criterion-dir <DIR>` criterion output tree for the head record
 - `--json` prints the rows as JSON instead of a table
 
 Rows present on only one side are reported as `NEW` / `REMOVED` and never
 count as regressions. Both records must belong to the same repo.
+
+Floor precedence per row is strongest first: an explicit `--floor-file`
+entry, then a floor measured from criterion `sample.json` (criterion rows
+only), then the flat per-source default. So a committed file always wins
+over an automatic measurement, and a measurement only fills the benches
+the file does not name. With `--measure-floors` a
+`bench | source | floor | origin` table is written to stderr (stdout
+stays the report, so `--json` remains machine-readable) and every line's
+`origin` is `file`, `measured` or `default`.
 
 A floor file is a JSON object mapping a bench id to a floor percent, or a
 repo to such an object:
@@ -99,15 +113,14 @@ repo to such an object:
 }
 ```
 
-Floors are produced out of band by percentile-kit's
-`measured_noise_floor` estimator (percentile-kit PR #13) from repeated
-samples of one bench, never guessed here. A future
-`percentile-kit noise-floor` CLI, or a small script calling
-`noise_floor_from_criterion`, writes the file:
-
-```bash
-percentile-kit noise-floor target/criterion/*/new/sample.json > floors.json
-```
+Floors are produced by percentile-kit's `measured_noise_floor` estimator
+from repeated samples of one bench, never guessed here. The estimator is
+a dependency since percentile-kit 1.2: with criterion trees available,
+`compare --measure-floors --base-criterion-dir <DIR> --head-criterion-dir
+<DIR>` calls `noise_floor_from_criterion` on every `<bench>/new/sample.json`
+and applies the result per bench. A floor file is still accepted for
+floors committed to the repo or computed out of band; it is any JSON
+object mapping a bench to a floor percent, as above.
 
 Malformed JSON is a hard error naming the path, a negative floor is
 rejected, and an entry for a bench that was not compared warns on stderr.
@@ -194,9 +207,11 @@ and event counts), so a regression is a positive delta above the floor.
   drift while catching a real algorithmic regression.
 
 Those are defaults for a quiet machine. When the runner's actual spread is
-known, `compare --floor-file` replaces them per bench with measured
-floors (format and generation command under
-[Compare](#compare)); every other bench keeps the defaults.
+known, `compare --measure-floors` replaces them per bench with floors
+measured from criterion `sample.json` data, or `compare --floor-file`
+does it from a committed file (format and generation under
+[Compare](#compare)); every other bench keeps the defaults. An explicit
+floor file entry wins over a measured floor for the same bench.
 
 ## Record format
 

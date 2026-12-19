@@ -64,6 +64,18 @@ pub fn criterion_results(root: &Path, repo: &str, commit: &str) -> Result<Vec<Be
     Ok(results)
 }
 
+/// Sample files (`<bench...>/new/sample.json`) under a criterion tree,
+/// keyed by the same bench id [`criterion_results`] uses.
+///
+/// Used by the comparator to measure per-bench noise floors; only `new/`
+/// copies are read, so `base/` and `change/` never duplicate a bench.
+pub(crate) fn criterion_samples(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    let mut estimates = BTreeMap::new();
+    let mut samples = BTreeMap::new();
+    collect_criterion(root, root, &mut estimates, &mut samples)?;
+    Ok(samples)
+}
+
 fn collect_criterion(
     dir: &Path,
     root: &Path,
