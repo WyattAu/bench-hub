@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   quality:
-    uses: WyattAu/engineering-standards/.github/workflows/rust-kit.yml@628ce76f2602f95fe2433261cb820874b355c2ab
+    uses: WyattAu/engineering-standards/.github/workflows/rust-kit.yml@kit-v1
     with:
       tier: b
       wasm-targets: true
